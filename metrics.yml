@@ -1,0 +1,177 @@
+# Semantic layer: every metric is defined ONCE here.
+# Dashboards and reports must read this file, never re-write the formulas.
+#
+# joins: ({key: col} = column present on both sides). A model can borrow the dimensions of the models listed under `joins`. Only many-to-one joins are
+#        declared (the joined side has ONE row per key), so a join can never multiply rows.
+# weight_key: for metrics that must count each order once even when the model is at item level
+#        (e.g. review score by category). The compiler gives every row a weight w = 1 / (rows of that
+#        order in the same group), so sum(w) = number of distinct orders in the group.
+
+models:
+  fct_orders:
+    schema: marts
+    time_column: purchased_at
+    dimensions:
+      month: "purchase_month"
+      customer_state: "customer_state"
+      order_status: "order_status"
+      is_late: "is_late"
+    joins:
+      dim_customers: {key: customer_unique_id}
+  fct_order_items:
+    schema: marts
+    time_column: purchased_at
+    dimensions:
+      month: "purchase_month"
+      category: "category"
+      seller_state: "seller_state"
+      customer_state: "customer_state"
+    joins:
+      fct_orders: {key: order_id}
+      dim_customers: {key: customer_unique_id}
+      dim_sellers: {key: seller_id}
+  dim_customers:
+    schema: marts
+    time_column: first_order_at
+    dimensions:
+      cohort_month: "cohort_month"
+      customer_state: "customer_state"
+  dim_sellers:
+    schema: marts
+    dimensions:
+      seller_state: "state"
+      seller_city: "city"
+
+metrics:
+  gmv:
+    label: GMV
+    model: fct_orders
+    description: "Merchandise value of every order with items, canceled orders included."
+    sql: "sum(gmv)"
+    format: "currency"
+  net_revenue:
+    label: Net revenue
+    model: fct_orders
+    description: "Like GMV but excluding canceled orders."
+    sql: "sum(net_revenue)"
+    format: "currency"
+  orders:
+    label: Orders
+    model: fct_orders
+    description: "Orders that contain at least one item (canceled included)."
+    sql: "count(*) filter (where has_items)"
+    format: "integer"
+  orders_net:
+    label: Orders (net)
+    model: fct_orders
+    description: "Orders with items, excluding canceled orders."
+    sql: "count(*) filter (where has_items and not is_canceled)"
+    format: "integer"
+  aov:
+    label: AOV
+    model: fct_orders
+    description: "GMV divided by orders with items. Numerator and denominator both include canceled orders."
+    sql: "sum(gmv) / nullif(count(*) filter (where has_items), 0)"
+    format: "currency2"
+  freight_ratio:
+    label: Freight ratio
+    model: fct_orders
+    description: "Total freight divided by total item revenue."
+    sql: "sum(freight) / nullif(sum(item_revenue), 0)"
+    format: "percent"
+  cancel_rate:
+    label: Cancel rate
+    model: fct_orders
+    description: "Share of all orders that were canceled."
+    sql: "avg(is_canceled::int)"
+    format: "percent"
+  late_rate:
+    label: Late rate
+    model: fct_orders
+    description: "Share of valid deliveries that arrived after the estimated date. is_late is NULL for other orders, so avg() ignores them."
+    sql: "avg(is_late::int)"
+    format: "percent"
+  delivered_orders:
+    label: Delivered orders
+    model: fct_orders
+    description: "Orders that are valid deliveries (status delivered with a delivery date). Denominator of late rate."
+    sql: "count(*) filter (where is_delivered_valid)"
+    format: "integer"
+  avg_delivery_days:
+    label: Avg delivery days
+    model: fct_orders
+    description: "Mean days from purchase to delivery, over valid deliveries only."
+    sql: "avg(delivery_days)"
+    format: "number"
+  avg_review_score:
+    label: Avg review score
+    model: fct_orders
+    description: "Mean review score over orders that have a review."
+    sql: "avg(review_score)"
+    format: "number"
+  repeat_rate:
+    label: Repeat rate
+    model: dim_customers
+    description: "Buyers with 2+ real purchases divided by buyers (customers with at least 1 real purchase)."
+    sql: "avg(is_repeat_customer::int) filter (where is_buyer)"
+    format: "percent"
+  buyers:
+    label: Buyers
+    model: dim_customers
+    description: "Customers with at least one real purchase (not canceled, with items)."
+    sql: "count(*) filter (where is_buyer)"
+    format: "integer"
+  item_gmv:
+    label: Item GMV
+    model: fct_order_items
+    description: "Sum of item prices. Use this metric when slicing by category or seller."
+    sql: "sum(price)"
+    format: "currency"
+  items_sold:
+    label: Items sold
+    model: fct_order_items
+    description: "Number of order item rows."
+    sql: "count(*)"
+    format: "integer"
+
+  # ---- order-level metrics on the item model (each order counted once per group) ----
+  item_orders:
+    label: Orders (in slice)
+    model: fct_order_items
+    description: "Distinct orders in the slice. An order with items in 2 categories counts once in each, so group totals can exceed total orders."
+    sql: "count(distinct order_id)"
+    format: "integer"
+  delivered_orders_slice:
+    label: Delivered orders (in slice)
+    model: fct_order_items
+    description: "Distinct valid deliveries in the slice. Denominator of the per-order late rate."
+    sql: "count(distinct order_id) filter (where is_delivered_valid)"
+    format: "integer"
+  late_rate_orders:
+    label: Late rate (per order)
+    model: fct_order_items
+    description: "Late rate counting each order once per group, so multi-item orders are not over-weighted. Use this to slice late rate by category."
+    weight_key: order_id
+    sql: "sum(is_late::int * w) / nullif(sum(w) filter (where is_late is not null), 0)"
+    format: "percent"
+  review_score_orders:
+    label: Avg review score (per order)
+    model: fct_order_items
+    description: "Mean review score counting each reviewed order once per group. Use this to slice review score by category."
+    weight_key: order_id
+    sql: "sum(review_score * w) / nullif(sum(w) filter (where review_score is not null), 0)"
+    format: "number"
+
+  # ---- sellers ----
+  sellers:
+    label: Sellers
+    model: dim_sellers
+    description: "Sellers in the catalog (including sellers with no orders)."
+    sql: "count(*)"
+    format: "integer"
+  seller_late_rate:
+    label: Seller late rate
+    model: dim_sellers
+    description: "Late deliveries divided by valid deliveries, summed over the sellers in the group."
+    sql: "sum(n_late)::numeric / nullif(sum(n_delivered), 0)"
+    format: "percent"
