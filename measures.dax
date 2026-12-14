@@ -1,0 +1,85 @@
+// Các measure tương ứng 1-1 với metrics.yml. Tạo trong Power BI Desktop: Modeling > New measure.
+// Tên bảng giữ đúng như trong schema marts: fct_orders, fct_order_items, dim_customers, dim_sellers.
+
+// ---------- fct_orders ----------
+GMV = SUM ( fct_orders[gmv] )
+
+Net Revenue = SUM ( fct_orders[net_revenue] )
+
+Orders = CALCULATE ( COUNTROWS ( fct_orders ), fct_orders[has_items] = TRUE () )
+
+Orders Net =
+CALCULATE (
+    COUNTROWS ( fct_orders ),
+    fct_orders[has_items] = TRUE (),
+    fct_orders[is_canceled] = FALSE ()
+)
+
+AOV = DIVIDE ( [GMV], [Orders] )
+
+Freight Ratio = DIVIDE ( SUM ( fct_orders[freight] ), SUM ( fct_orders[item_revenue] ) )
+
+Cancel Rate =
+DIVIDE (
+    CALCULATE ( COUNTROWS ( fct_orders ), fct_orders[is_canceled] = TRUE () ),
+    COUNTROWS ( fct_orders )
+)
+
+Delivered Orders =
+CALCULATE ( COUNTROWS ( fct_orders ), fct_orders[is_delivered_valid] = TRUE () )
+
+Late Rate =
+DIVIDE (
+    CALCULATE ( COUNTROWS ( fct_orders ), fct_orders[is_late] = TRUE () ),
+    [Delivered Orders]
+)
+
+Avg Delivery Days = AVERAGE ( fct_orders[delivery_days] )
+
+Avg Review Score = AVERAGE ( fct_orders[review_score] )
+
+// ---------- dim_customers ----------
+Buyers = CALCULATE ( COUNTROWS ( dim_customers ), dim_customers[is_buyer] = TRUE () )
+
+Repeat Rate =
+DIVIDE (
+    CALCULATE (
+        COUNTROWS ( dim_customers ),
+        dim_customers[is_buyer] = TRUE (),
+        dim_customers[is_repeat_customer] = TRUE ()
+    ),
+    [Buyers]
+)
+
+// ---------- fct_order_items ----------
+Item GMV = SUM ( fct_order_items[price] )
+
+Items Sold = COUNTROWS ( fct_order_items )
+
+// ================= Bổ sung cho báo cáo =================
+// Cần: bảng dim_date (marts.dim_date) đánh dấu "Mark as date table" theo cột date,
+// quan hệ dim_date[date] -> fct_orders[purchase_date]. fct_orders ở đây là view marts.vw_orders_bi (đã đổi tên).
+
+Late Orders = CALCULATE ( COUNTROWS ( fct_orders ), fct_orders[is_late] = TRUE () )
+
+// Trễ hơn 3 ngày (nhóm "4+ ngày" trong INSIGHTS, nơi điểm review rơi mạnh)
+Late 4+ Days Orders = CALCULATE ( COUNTROWS ( fct_orders ), fct_orders[days_late] > 3 )
+
+Late 4+ Days Share = DIVIDE ( [Late 4+ Days Orders], [Late Orders] )
+
+// ---- Time intelligence (dữ liệu chỉ có 2017-01 đến 2018-08, so sánh YoY chỉ có ý nghĩa cho Jan-Aug) ----
+GMV PY = CALCULATE ( [GMV], SAMEPERIODLASTYEAR ( dim_date[date] ) )
+
+GMV YoY % = DIVIDE ( [GMV] - [GMV PY], [GMV PY] )
+
+GMV PM = CALCULATE ( [GMV], DATEADD ( dim_date[date], -1, MONTH ) )
+
+GMV MoM % = DIVIDE ( [GMV] - [GMV PM], [GMV PM] )
+
+// ---- Cohort (bảng vw_cohort_retention, đặt tên bảng là cohort_retention) ----
+// Dùng trong Matrix: hàng = cohort_month, cột = months_since, KHÔNG hiện tổng cột.
+Cohort Customers = SUM ( cohort_retention[customers] )
+
+Cohort Size = SUM ( cohort_retention[cohort_size] )
+
+Retention % = DIVIDE ( [Cohort Customers], [Cohort Size] )
