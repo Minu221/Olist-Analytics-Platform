@@ -1,7 +1,5 @@
 # Project Report: Olist Analytics Platform
 
-**Author:** [Your Name] &nbsp;|&nbsp; **Course / Organization:** [Fill in] &nbsp;|&nbsp; **Date:** [Fill in]
-
 > An end-to-end e-commerce analytics platform built on the Olist dataset (Brazil, Jan 2017 – Aug 2018): featuring a PostgreSQL data warehouse, a shared semantic layer, an interactive Streamlit metric explorer, and a Power BI reporting setup—all containerized with Docker.
 
 ## Table of Contents
